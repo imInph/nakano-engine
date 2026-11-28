@@ -88,11 +88,10 @@ static void write_entry(FILE *f, uint64_t key, uint16_t move, uint16_t weight) {
     expect(fwrite(bytes, 1, sizeof(bytes), f) == sizeof(bytes), "write synthetic entry");
 }
 
+/* Native Windows binaries cannot use an MSYS-style TMPDIR, so keep test files in the working tree. */
 static char *temporary_path(char *buf, size_t size, const char *suffix) {
-    const char *dir = getenv("TMPDIR");
     static unsigned counter;
-    snprintf(buf, size, "%s/mmi-book-test-%ld-%u-%s.bin", dir && *dir ? dir : "/tmp", (long)time(NULL), counter++,
-             suffix);
+    snprintf(buf, size, "mmi-book-test-%ld-%u-%s.bin", (long)time(NULL), counter++, suffix);
     return buf;
 }
 
