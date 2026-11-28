@@ -10,6 +10,9 @@ DIR=$(dirname "$0")
 echo "mmi test: perft suite to depth $DEPTH"
 "$ENGINE" perftsuite "$DIR/perft.epd" "$DEPTH"
 
+echo "mmi test: Polyglot opening book"
+sh "$DIR/../tools/book_test.sh"
+
 echo "mmi test: UCI smoke"
 OUT=$( (printf 'uci\nisready\nposition startpos moves e2e4 e7e5 g1f3 b8c6\ngo depth 5\n'
         sleep 1
@@ -30,6 +33,28 @@ done
 COUNT=$(printf '%s\n' "$OUT" | grep -c '^bestmove [a-h][1-8][a-h][1-8]')
 if [ "$COUNT" -ne 4 ]; then
     echo "FAIL: expected 4 legal-looking bestmoves, got $COUNT"
+    printf '%s\n' "$OUT"
+    exit 1
+fi
+
+echo "mmi test: UCI opening book"
+OUT=$( (printf 'setoption name Book Random value false\nposition startpos\ngo depth 1\n'
+        sleep 1
+        printf 'position startpos\ngo searchmoves d2d4 depth 1\n'
+        sleep 1
+        printf 'setoption name Book Depth value 0\nposition startpos\ngo depth 1\n'
+        sleep 1
+        printf 'quit\n') | "$ENGINE")
+for expected in "info string mmi: book move e2e4" "bestmove e2e4" "bestmove d2d4"; do
+    if ! printf '%s\n' "$OUT" | grep -q "$expected"; then
+        echo "FAIL: missing '$expected'"
+        printf '%s\n' "$OUT"
+        exit 1
+    fi
+done
+BOOK_MOVES=$(printf '%s\n' "$OUT" | grep -c 'info string mmi: book move')
+if [ "$BOOK_MOVES" -ne 1 ]; then
+    echo "FAIL: expected one book move, got $BOOK_MOVES"
     printf '%s\n' "$OUT"
     exit 1
 fi

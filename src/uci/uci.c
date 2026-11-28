@@ -6,15 +6,26 @@
 #include <string.h>
 
 #include "board/movegen.h"
+#include "book/book.h"
 #include "search/search.h"
 #include "search/tt.h"
+#include "util/misc.h"
 
 #define MMI_HASH_DEFAULT 16
 #define MMI_HASH_MAX 65536
 #define MMI_OVERHEAD_DEFAULT 30
 #define MMI_OVERHEAD_MAX 5000
+#define MMI_BOOK_DEPTH_DEFAULT 30
+#define MMI_BOOK_DEPTH_MAX 255
+#define MMI_BOOK_FILE_DEFAULT "book/inphish.bin"
+#define MMI_BOOK_FILE_MAX 1024
 
 static MmiPosition position;
+static MmiBook book;
+static char book_file[MMI_BOOK_FILE_MAX] = MMI_BOOK_FILE_DEFAULT;
+static int book_depth = MMI_BOOK_DEPTH_DEFAULT;
+static bool book_random = true;
+static MmiRng book_rng;
 /* The running search, if any, ends only on "stop" (or, while pondering, "ponderhit"). */
 static bool search_infinite, search_pondering;
 
@@ -32,7 +43,18 @@ static void cmd_uci(void) {
     printf("option name Move Overhead type spin default %d min 0 max %d\n", MMI_OVERHEAD_DEFAULT, MMI_OVERHEAD_MAX);
     /* Tells the GUI it may send "go ponder"; the engine needs no setting for it. */
     printf("option name Ponder type check default false\n");
+    printf("option name Book File type string default %s\n", MMI_BOOK_FILE_DEFAULT);
+    printf("option name Book Depth type spin default %d min 0 max %d\n", MMI_BOOK_DEPTH_DEFAULT, MMI_BOOK_DEPTH_MAX);
+    printf("option name Book Random type check default true\n");
     reply("uciok");
+}
+
+static void trim_spaces(char *s) {
+    char *start = s;
+    while (*start == ' ' || *start == '\t') start++;
+    if (start != s) memmove(s, start, strlen(start) + 1);
+    char *end = s + strlen(s);
+    while (end > s && (end[-1] == ' ' || end[-1] == '\t')) *--end = '\0';
 }
 
 /* args: "name <id> [value <x>]"; option names may contain spaces. */
@@ -58,6 +80,16 @@ static void cmd_setoption(char *args) {
     } else if (strcmp(name, "Move Overhead") == 0 && value) {
         int ms = atoi(value);
         mmi_search_set_move_overhead(ms < 0 ? 0 : ms > MMI_OVERHEAD_MAX ? MMI_OVERHEAD_MAX : ms);
+    } else if (strcmp(name, "Book File") == 0 && value) {
+        trim_spaces(value);
+        snprintf(book_file, sizeof(book_file), "%s", value);
+        if (!*book_file || !mmi_book_load(&book, book_file)) reply("info string mmi: opening book not loaded");
+    } else if (strcmp(name, "Book Depth") == 0 && value) {
+        int depth = atoi(value);
+        book_depth = depth < 0 ? 0 : depth > MMI_BOOK_DEPTH_MAX ? MMI_BOOK_DEPTH_MAX : depth;
+    } else if (strcmp(name, "Book Random") == 0 && value) {
+        trim_spaces(value);
+        book_random = strcmp(value, "true") == 0;
     } else {
         printf("info string mmi: unknown option '%s'\n", name);
         fflush(stdout);
@@ -163,6 +195,23 @@ static void cmd_go(char *args) {
         }
         /* Unknown words are skipped on their own. */
     }
+    MmiMove book_move = MMI_MOVE_NONE;
+    if (book.entries && book_depth > 0 && position.game_ply < book_depth &&
+        mmi_book_probe(&book, &position, book_random ? &book_rng : NULL, &book_move)) {
+        bool allowed = !limits.searchmoves_given;
+        for (int i = 0; i < limits.searchmoves_count && !allowed; i++) allowed = limits.searchmoves[i] == book_move;
+        if (allowed) {
+            char uci[6];
+            mmi_move_to_uci(book_move, uci);
+            printf("info string mmi: book move %s\n", uci);
+            printf("bestmove %s\n", uci);
+            fflush(stdout);
+            search_infinite = false;
+            search_pondering = false;
+            return;
+        }
+    }
+
     search_infinite = limits.infinite || (limits.time[position.side] < 0 && limits.movetime == 0 && limits.depth == 0 &&
                                           limits.mate == 0 && limits.nodes == 0);
     search_pondering = limits.ponder;
@@ -186,6 +235,8 @@ static void stop_search(void) {
 void mmi_uci_loop(void) {
     static char line[65536];
     mmi_position_set_fen(&position, MMI_START_FEN);
+    book_rng.state = (uint64_t)mmi_now_ms() ^ 0x9E3779B97F4A7C15ULL;
+    if (!mmi_book_load(&book, book_file)) reply("info string mmi: opening book not loaded");
 
     while (fgets(line, sizeof(line), stdin)) {
         line[strcspn(line, "\r\n")] = '\0';
@@ -232,4 +283,5 @@ void mmi_uci_loop(void) {
         }
     }
     stop_search();
+    mmi_book_close(&book);
 }
