@@ -10,6 +10,9 @@ DIR=$(dirname "$0")
 echo "mmi test: perft suite to depth $DEPTH"
 "$ENGINE" perftsuite "$DIR/perft.epd" "$DEPTH"
 
+echo "mmi test: evaluation"
+sh "$DIR/../tools/eval_test.sh"
+
 echo "mmi test: UCI smoke"
 OUT=$( (printf 'uci\nisready\nposition startpos moves e2e4 e7e5 g1f3 b8c6\ngo depth 5\n'
         sleep 1
