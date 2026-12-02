@@ -13,6 +13,10 @@
 #include "util/misc.h"
 #include "util/thread.h"
 
+#define CORRECTION_SIZE 16384
+#define CORRECTION_GRAIN 256
+#define CORRECTION_MAX (64 * CORRECTION_GRAIN)
+
 typedef struct {
     MmiPosition pos;
     MmiLimits limits;
@@ -36,6 +40,11 @@ typedef struct {
      */
     MmiPieceToHistory *cont_stack[MMI_MAX_PLY + 3];
     int pv_length[MMI_MAX_PLY + 1];
+    /*
+     * Pawn correction history by side to move and pawn structure: a running average of how far search
+     * results landed from the static evaluation, in 1/CORRECTION_GRAIN centipawns.
+     */
+    int pawn_correction[2][CORRECTION_SIZE];
     /* The move a singular search at each ply leaves out, or none. */
     MmiMove excluded[MMI_MAX_PLY + 1];
 } MmiSearchWorker;
@@ -99,6 +108,41 @@ static void update_history(int *entry, int bonus) {
     *entry += bonus - *entry * (bonus < 0 ? -bonus : bonus) / HISTORY_MAX;
 }
 
+/* Finalizer from splitmix64: spreads every input bit over the whole result. */
+static uint64_t mix64(uint64_t x) {
+    x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+    x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+    return x ^ (x >> 31);
+}
+
+/* Hashed from the pawn bitboards on the spot, so the board needs no incremental pawn key. */
+static int pawn_index(const MmiPosition *pos) {
+    MmiBitboard pawns = pos->by_type[MMI_PAWN];
+    uint64_t h = mix64(pawns & pos->by_color[MMI_WHITE]) ^ mix64((pawns & pos->by_color[MMI_BLACK]) + 1);
+    return (int)(h & (CORRECTION_SIZE - 1));
+}
+
+/*
+ * The static evaluation corrected by what earlier searches found for this pawn structure. Kept clear of mate
+ * scores so a correction never turns into one. A pawnless position evaluated at exactly a draw is left alone:
+ * the evaluation returns that for dead draws by insufficient material, which share the pawnless entry with won
+ * endings such as K+R vs K.
+ */
+static MmiValue corrected_eval(const MmiSearchWorker *w, MmiValue raw) {
+    if (raw == MMI_VALUE_DRAW && !w->pos.by_type[MMI_PAWN]) return raw;
+    int v = raw + w->pawn_correction[w->pos.side][pawn_index(&w->pos)] / CORRECTION_GRAIN;
+    int limit = MMI_VALUE_MATE_IN_MAX_PLY - 1;
+    return (MmiValue)(v > limit ? limit : v < -limit ? -limit : v);
+}
+
+/* Moves this pawn structure's entry towards diff (search result minus raw evaluation); deeper results weigh more. */
+static void update_correction(MmiSearchWorker *w, int depth, int diff) {
+    int *entry = &w->pawn_correction[w->pos.side][pawn_index(&w->pos)];
+    int weight = depth + 1 < 16 ? depth + 1 : 16;
+    int v = (*entry * (256 - weight) + diff * CORRECTION_GRAIN * weight) / 256;
+    *entry = v > CORRECTION_MAX ? CORRECTION_MAX : v < -CORRECTION_MAX ? -CORRECTION_MAX : v;
+}
+
 /* Applies bonus to every history table that scores quiet move m at this node. */
 static void update_quiet_histories(MmiSearchWorker *w, MmiPieceToHistory *const *stack, MmiMove m, int bonus) {
     int from = mmi_move_from(m), to = mmi_move_to(m);
@@ -119,7 +163,7 @@ static MmiValue qsearch(MmiSearchWorker *w, MmiValue alpha, MmiValue beta, int p
 
     MmiValue best = -MMI_VALUE_INFINITE;
     if (!in_check) {
-        best = mmi_evaluate(pos);
+        best = corrected_eval(w, mmi_evaluate(pos));
         if (best >= beta) return best;
         if (best > alpha) alpha = best;
     }
@@ -209,7 +253,9 @@ static MmiValue search(MmiSearchWorker *w, MmiValue alpha, MmiValue beta, int de
 
     /* Static pruning is only for null-window nodes outside check and away from mate scores. */
     bool prunable = !pv_node && !in_check && beta > -MMI_VALUE_MATE_IN_MAX_PLY && beta < MMI_VALUE_MATE_IN_MAX_PLY;
-    MmiValue eval = prunable ? mmi_evaluate(pos) : MMI_VALUE_NONE;
+    /* Evaluated at every node out of check, not only prunable ones, so the correction history can learn from it. */
+    MmiValue raw_eval = in_check ? MMI_VALUE_NONE : mmi_evaluate(pos);
+    MmiValue eval = in_check ? MMI_VALUE_NONE : corrected_eval(w, raw_eval);
 
     /* Reverse futility: this far above beta near the leaves, no reasonable reply brings the score back down. */
     if (prunable && !singular_search && depth <= 6 && eval - 80 * depth >= beta) return eval;
@@ -374,6 +420,15 @@ static MmiValue search(MmiSearchWorker *w, MmiValue alpha, MmiValue beta, int de
 
     MmiBound bound = best >= beta ? MMI_BOUND_LOWER : best_move != MMI_MOVE_NONE ? MMI_BOUND_EXACT : MMI_BOUND_UPPER;
     if (singular_search) return best;
+    /*
+     * Learn how far the search landed from the static evaluation, when the result says something about it: not
+     * after a capture (material, not structure, decided the score), not for mate scores, and not when the bound
+     * points the wrong way (a lower bound below the evaluation or an upper bound above it). Idea from Stockfish.
+     */
+    if (!in_check && (best_move == MMI_MOVE_NONE || !mmi_is_capture(pos, best_move)) &&
+        best > -MMI_VALUE_MATE_IN_MAX_PLY && best < MMI_VALUE_MATE_IN_MAX_PLY &&
+        !(bound == MMI_BOUND_LOWER && best <= eval) && !(bound == MMI_BOUND_UPPER && best >= eval))
+        update_correction(w, depth, best - raw_eval);
     mmi_tt_store(key, mmi_value_to_tt(best, ply), best_move, depth, bound);
     return best;
 }
@@ -486,6 +541,7 @@ static void clear_histories(MmiSearchWorker *w) {
     memset(w->killers, 0, sizeof(w->killers));
     memset(w->history, 0, sizeof(w->history));
     memset(w->continuation, 0, sizeof(w->continuation));
+    memset(w->pawn_correction, 0, sizeof(w->pawn_correction));
     memset(w->excluded, 0, sizeof(w->excluded));
     w->cont_stack[0] = w->cont_stack[1] = &w->continuation[MMI_NO_PIECE][0];
 }
