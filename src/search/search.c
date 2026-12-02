@@ -232,6 +232,13 @@ static MmiValue search(MmiSearchWorker *w, MmiValue alpha, MmiValue beta, int de
     }
 
     /*
+     * Internal iterative reduction: with no TT move this node was never searched deep enough to know its best
+     * move, so ordering is poor and a full-depth search is costly. Search it a ply shallower; a later iteration
+     * revisits it with a TT move. Idea from Stockfish.
+     */
+    if (!root && !singular_search && depth >= 4 && tt_move == MMI_MOVE_NONE) depth--;
+
+    /*
      * ProbCut: if a capture that wins material clears a margin above beta in a reduced search, the full
      * search would almost certainly fail high too. Skipped when the TT already says the margin is out of reach.
      */
