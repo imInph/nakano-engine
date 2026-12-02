@@ -5,12 +5,11 @@ this repository. Read this file in full before changing anything.
 
 ## Project
 
-`mmi_engine` is a UCI chess engine in C17, built by three developers:
+`mmi_engine` is a UCI chess engine in C17, built by two developers:
 
 | Developer | Own engine | Handle in branches |
 |---|---|---|
 | inph | inphish | `inph` |
-| Mai | MaiEngine | `mai` |
 | alp | Morstilia | `alp` |
 
 `mmi_engine` is the codename and stays in the code: the `mmi_` prefix, the
@@ -27,19 +26,18 @@ the needed change in the pull request or an issue and leave it to the owner.
 
 | Area | Owner | Paths |
 |---|---|---|
-| Board, move generation, Chess960, perft and correctness tools | Mai | `src/board/`, `tests/perft.epd` |
-| NNUE accumulators (incremental updates) and SIMD kernels (AVX2, NEON, ...) | Mai | `src/nnue/accumulator.*`, `src/nnue/simd/` (to be created) |
-| Syzygy tablebase probing | Mai | `src/syzygy/` (to be created) |
+| Board, move generation, Chess960, perft code | inph | `src/board/` |
 | Search, transposition table, time management, move ordering | inph | `src/search/` |
-| NNUE architecture, network loading, reference exactness tests | inph | `src/nnue/` except the accumulator and `simd/` (to be created) |
+| NNUE architecture, network loading, accumulators, SIMD kernels (AVX2, NEON, ...), reference exactness tests | inph | `src/nnue/` (to be created) |
 | UCI, bench, CLI, threads and platform utilities, extra UCI options | inph | `src/uci/`, `src/util/`, `src/main.c` |
 | Build, CI and releases | inph | `Makefile`, `.github/` |
 | Evaluation (everything that turns raw network output into the final score) | alp | `src/eval/` |
-| Opening book | alp | `src/book/` (to be created) |
-| Parameter tuning, testing and match tooling, testing rules | alp | `tools/` (to be created), `tests/run_tests.sh`, `docs/TESTING.md` (to be created) |
-| Shared files | all three | `src/mmi.h`, `AGENTS.md`, `CLAUDE.md`, `.clang-format`, `README.md`, `LICENSE` |
+| Opening book | alp | `src/book/`, `book/` |
+| Syzygy tablebase probing | alp | `src/syzygy/` (to be created) |
+| Parameter tuning, testing and match tooling, perft positions, testing rules | alp | `tools/`, `tests/run_tests.sh`, `tests/perft.epd`, `docs/TESTING.md` (to be created) |
+| Shared files | both | `src/mmi.h`, `AGENTS.md`, `CLAUDE.md`, `.clang-format`, `README.md`, `LICENSE` |
 
-Changes to shared files need approval from all three developers.
+Changes to shared files need approval from both developers.
 
 ## Interfaces
 
@@ -54,15 +52,14 @@ every owner whose code uses them, in a pull request that does nothing else.
 
 **NNUE hook.** Every board change in make/unmake goes through `put_piece`,
 `remove_piece` and `move_piece` in `src/board/position.c`. Accumulator updates
-attach there and nowhere else. Mai owns both sides of this hook. The
-accumulator reads weights in the layout defined by inph's network code; agree
-on that layout in one small pull request before either side builds on it.
+attach there and nowhere else. inph owns both sides of this hook and the
+weight layout the accumulator reads.
 
 ## Rules for AI tools
 
-- Do not edit `AGENTS.md`, `CLAUDE.md` or anything in `.github/`. Only the developers change them, by an agreed pull request.
+- Do not edit `AGENTS.md`, `CLAUDE.md` or anything in `.github/` unless your developer explicitly asks for that change.
 - Keep your own notes and memory out of the repository. Use the git-ignored files `AGENTS.local.md` or `CLAUDE.local.md`, or your tool's own directory (`.claude/`, `.codex/`, `.cursor/`, `.agents/`). Never commit them.
-- One branch per change, named `<handle>/<topic>` (for example `mai/pext-sliders`). Never commit to `main` directly and never force-push a shared branch.
+- Changes usually go on a branch named `<handle>/<topic>` (for example `inph/capture-history`) and through a pull request. Committing to `main` directly is allowed. Never force-push `main` or a shared branch.
 - Keep pull requests small: one idea each. Rebase on `main` before asking for review.
 - If something outside your area looks wrong, report it; do not fix it in passing.
 - Do not copy code from Stockfish or any other engine you did not write. Ideas are fine; credit the source in the commit message. Developers may port code they wrote themselves from their own engines.
@@ -101,7 +98,7 @@ CI runs the same checks on Linux, macOS and Windows.
 
 ## Open decisions
 
-To be settled by the three developers; until then, do not act on them.
+To be settled by both developers; until then, do not act on them.
 
 - Public engine name (`MMI_NAME`).
 - Repository hosting (a shared GitHub organisation is suggested).
