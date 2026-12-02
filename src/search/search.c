@@ -124,9 +124,12 @@ static int pawn_index(const MmiPosition *pos) {
 
 /*
  * The static evaluation corrected by what earlier searches found for this pawn structure. Kept clear of mate
- * scores so a correction never turns into one.
+ * scores so a correction never turns into one. An evaluation of exactly a draw is left alone: the evaluation
+ * returns it for dead draws by insufficient material, which share the pawnless entry with won endings such as
+ * K+R vs K. A rare non-dead position evaluated at exactly 0 only loses its correction.
  */
 static MmiValue corrected_eval(const MmiSearchWorker *w, MmiValue raw) {
+    if (raw == MMI_VALUE_DRAW) return raw;
     int v = raw + w->pawn_correction[w->pos.side][pawn_index(&w->pos)] / CORRECTION_GRAIN;
     int limit = MMI_VALUE_MATE_IN_MAX_PLY - 1;
     return (MmiValue)(v > limit ? limit : v < -limit ? -limit : v);
