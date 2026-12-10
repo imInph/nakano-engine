@@ -560,13 +560,22 @@ static void iterate(MmiSearchWorker *w) {
     }
 }
 
-static void clear_histories(MmiSearchWorker *w) {
+/* State that only describes the current search: killers are tied to plies of this search's tree. */
+static void clear_search_state(MmiSearchWorker *w) {
     memset(w->killers, 0, sizeof(w->killers));
+    memset(w->excluded, 0, sizeof(w->excluded));
+    w->cont_stack[0] = w->cont_stack[1] = &w->continuation[MMI_NO_PIECE][0];
+}
+
+/*
+ * Histories and the pawn correction learn about the game, not about one search, so they carry over from move to
+ * move and are cleared only for a new game. Gravity keeps every entry bounded however long they are kept.
+ */
+static void clear_histories(MmiSearchWorker *w) {
     memset(w->history, 0, sizeof(w->history));
     memset(w->continuation, 0, sizeof(w->continuation));
     memset(w->pawn_correction, 0, sizeof(w->pawn_correction));
-    memset(w->excluded, 0, sizeof(w->excluded));
-    w->cont_stack[0] = w->cont_stack[1] = &w->continuation[MMI_NO_PIECE][0];
+    clear_search_state(w);
 }
 
 static void thread_main(void *arg) { iterate(arg); }
@@ -577,13 +586,18 @@ void mmi_search_start(const MmiPosition *pos, const MmiLimits *limits) {
     memcpy(&worker.pos, pos, sizeof(*pos));
     worker.limits = *limits;
     worker.nodes = 0;
-    clear_histories(&worker);
+    clear_search_state(&worker);
     worker.silent = false;
     mmi_time_init(&worker.tm, limits, pos->side, move_overhead);
     mmi_tt_new_search();
     atomic_store(&pondering, limits->ponder);
     atomic_store(&stop_requested, false);
     thread_running = mmi_thread_start(&search_thread, thread_main, &worker);
+}
+
+void mmi_search_clear(void) {
+    mmi_search_wait();
+    clear_histories(&worker);
 }
 
 void mmi_search_ponderhit(void) { atomic_store(&pondering, false); }
