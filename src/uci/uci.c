@@ -77,6 +77,7 @@ static void cmd_setoption(char *args) {
         /* Pondering is driven by "go ponder" alone. */
     } else if (strcmp(name, "Clear Hash") == 0) {
         mmi_tt_clear();
+        mmi_search_clear();
     } else if (strcmp(name, "Move Overhead") == 0 && value) {
         int ms = atoi(value);
         mmi_search_set_move_overhead(ms < 0 ? 0 : ms > MMI_OVERHEAD_MAX ? MMI_OVERHEAD_MAX : ms);
@@ -257,6 +258,7 @@ void mmi_uci_loop(void) {
         } else if (strcmp(cmd, "ucinewgame") == 0) {
             finish_search();
             mmi_tt_clear();
+            mmi_search_clear();
         } else if (strcmp(cmd, "setoption") == 0) {
             finish_search();
             cmd_setoption(args);
