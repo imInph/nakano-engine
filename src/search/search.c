@@ -161,7 +161,23 @@ static MmiValue qsearch(MmiSearchWorker *w, MmiValue alpha, MmiValue beta, int p
     bool in_check = mmi_in_check(pos);
     if (ply >= MMI_MAX_PLY - 1) return in_check ? MMI_VALUE_DRAW : mmi_evaluate(pos);
 
-    MmiValue best = -MMI_VALUE_INFINITE;
+    /*
+     * Any stored result is at least as deep as quiescence, so its bound can cut a null-window node, and its move
+     * goes first. PV nodes only take the move, so the PV is not cut short.
+     */
+    MmiKey key = mmi_position_key(pos);
+    MmiTTData tt;
+    bool tt_hit = mmi_tt_probe(key, &tt);
+    MmiMove tt_move = tt_hit ? tt.move : MMI_MOVE_NONE;
+    if (tt_hit && beta - alpha == 1) {
+        MmiValue v = mmi_value_from_tt(tt.value, ply);
+        if (tt.bound == MMI_BOUND_EXACT || (tt.bound == MMI_BOUND_LOWER && v >= beta) ||
+            (tt.bound == MMI_BOUND_UPPER && v <= alpha))
+            return v;
+    }
+
+    MmiValue best = -MMI_VALUE_INFINITE, old_alpha = alpha;
+    MmiMove best_move = MMI_MOVE_NONE;
     if (!in_check) {
         best = corrected_eval(w, mmi_evaluate(pos));
         if (best >= beta) return best;
@@ -172,7 +188,7 @@ static MmiValue qsearch(MmiSearchWorker *w, MmiValue alpha, MmiValue beta, int p
     int scores[MMI_MAX_MOVES];
     mmi_generate(pos, &list, in_check ? MMI_GEN_ALL : MMI_GEN_CAPTURES);
     if (in_check && list.count == 0) return -MMI_VALUE_MATE + ply;
-    mmi_order_score(pos, &list, scores, MMI_MOVE_NONE, NULL, NULL, NULL);
+    mmi_order_score(pos, &list, scores, tt_move, NULL, NULL, NULL);
 
     for (int i = 0; i < list.count; i++) {
         MmiMove m = mmi_order_pick(&list, scores, i);
@@ -189,10 +205,17 @@ static MmiValue qsearch(MmiSearchWorker *w, MmiValue alpha, MmiValue beta, int p
             best = v;
             if (v > alpha) {
                 alpha = v;
+                best_move = m;
                 if (v >= beta) break;
             }
         }
     }
+    MmiBound bound = best >= beta ? MMI_BOUND_LOWER : best > old_alpha ? MMI_BOUND_EXACT : MMI_BOUND_UPPER;
+    /*
+     * Stored at depth 0, below every main search entry. The table lets an exact result replace a deeper one for
+     * the same position, which is wrong for a quiescence result, so a deeper entry found on entry is kept.
+     */
+    if (!tt_hit || tt.depth <= 0) mmi_tt_store(key, mmi_value_to_tt(best, ply), best_move, 0, bound);
     return best;
 }
 
