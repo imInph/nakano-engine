@@ -158,6 +158,12 @@ static MmiValue qsearch(MmiSearchWorker *w, MmiValue alpha, MmiValue beta, int p
     count_node(w, ply);
     if (stopped()) return 0;
 
+    /*
+     * search() hands depth 0 nodes over before its own draw check, and the TT key knows nothing of repetitions or
+     * the 50-move count, so a drawn node must be caught here before a stored score from another history cuts it.
+     */
+    if (mmi_position_is_draw(pos)) return MMI_VALUE_DRAW;
+
     bool in_check = mmi_in_check(pos);
     if (ply >= MMI_MAX_PLY - 1) return in_check ? MMI_VALUE_DRAW : mmi_evaluate(pos);
 
